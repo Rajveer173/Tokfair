@@ -5,12 +5,19 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Data + run outputs are reproducible from code; never commit them.
+# Corpora and trained artifacts are large and rebuildable from code.
 data/
-runs/
 artifacts/
 *.parquet
 *.arrow
 
-# Trained tokenizers are committed selectively via scripts/publish.py
-!artifacts/published/**
+# Run outputs: keep the small provenance + result files so every number in the
+# README can be checked against the run that produced it. The bulk (per-segment
+# parquet, figures duplicated into docs/) stays out.
+#
+# `runs/**` rather than `runs/`: git does not descend into an excluded
+# directory, so a bare `runs/` would make the negations below unreachable.
+runs/**
+!runs/**/
+!runs/**/manifest.json
+!runs/downstream/*.json

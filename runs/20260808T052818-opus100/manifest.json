@@ -1,0 +1,159 @@
+{
+  "started_utc": "2026-08-08T05:28:18+00:00",
+  "finished_utc": "2026-08-08T05:28:55+00:00",
+  "corpus": "opus100",
+  "corpus_selection": "opus100: explicitly requested",
+  "corpus_is_n_way": false,
+  "corpus_citation": "Zhang et al. (2020), 'Improving Massively Multilingual Neural Machine Translation and Zero-Shot Translation'; OPUS-100 corpus.",
+  "split": "test",
+  "n_segments": 1440,
+  "languages": [
+    "ben_Beng",
+    "eng_Latn",
+    "hin_Deva",
+    "kan_Knda",
+    "mal_Mlym",
+    "mar_Deva",
+    "tam_Taml",
+    "tel_Telu"
+  ],
+  "tokenizers_used": [
+    "gemma2",
+    "gpt4o",
+    "indicbert",
+    "llama3",
+    "sarvam1",
+    "temp-T1",
+    "temp-T2",
+    "temp-T5"
+  ],
+  "tokenizers_failed": [],
+  "config": {
+    "corpus": "opus100",
+    "split": "test",
+    "langs": [
+      "eng_Latn",
+      "hin_Deva",
+      "ben_Beng",
+      "mar_Deva",
+      "tel_Telu",
+      "tam_Taml",
+      "kan_Knda",
+      "mal_Mlym"
+    ],
+    "tokenizers": [
+      "temp-T1",
+      "temp-T2",
+      "temp-T5",
+      "gpt4o",
+      "llama3",
+      "gemma2",
+      "sarvam1",
+      "indicbert"
+    ],
+    "limit": 400,
+    "reference": "eng_Latn",
+    "min_chars": 20,
+    "max_chars": 2000,
+    "script_purity": 0.9,
+    "dedup": true,
+    "loss_sample": 40,
+    "n_boot": 1000,
+    "seed": 20240817
+  },
+  "environment": {
+    "tokfair": "0.1.0",
+    "python": "3.11.9",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "transformers": "5.14.1",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.13.0",
+    "sentencepiece": "0.2.2",
+    "datasets": "5.0.1",
+    "numpy": "2.4.6",
+    "pandas": "3.0.5"
+  },
+  "filter_stats": {
+    "ben_Beng": {
+      "seen": 400,
+      "kept": 302,
+      "keep_rate": 0.755,
+      "dropped_wrong_script": 2,
+      "dropped_duplicate": 0,
+      "dropped_too_short": 81,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "eng_Latn": {
+      "seen": 2800,
+      "kept": 1440,
+      "keep_rate": 0.5143,
+      "dropped_wrong_script": 0,
+      "dropped_duplicate": 41,
+      "dropped_too_short": 1127,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "hin_Deva": {
+      "seen": 400,
+      "kept": 260,
+      "keep_rate": 0.65,
+      "dropped_wrong_script": 22,
+      "dropped_duplicate": 3,
+      "dropped_too_short": 102,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "kan_Knda": {
+      "seen": 400,
+      "kept": 55,
+      "keep_rate": 0.1375,
+      "dropped_wrong_script": 112,
+      "dropped_duplicate": 0,
+      "dropped_too_short": 197,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "mal_Mlym": {
+      "seen": 400,
+      "kept": 288,
+      "keep_rate": 0.72,
+      "dropped_wrong_script": 8,
+      "dropped_duplicate": 0,
+      "dropped_too_short": 71,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "mar_Deva": {
+      "seen": 400,
+      "kept": 257,
+      "keep_rate": 0.6425,
+      "dropped_wrong_script": 23,
+      "dropped_duplicate": 0,
+      "dropped_too_short": 88,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "tam_Taml": {
+      "seen": 400,
+      "kept": 149,
+      "keep_rate": 0.3725,
+      "dropped_wrong_script": 43,
+      "dropped_duplicate": 5,
+      "dropped_too_short": 158,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    },
+    "tel_Telu": {
+      "seen": 400,
+      "kept": 129,
+      "keep_rate": 0.3225,
+      "dropped_wrong_script": 58,
+      "dropped_duplicate": 2,
+      "dropped_too_short": 179,
+      "dropped_too_long": 0,
+      "dropped_empty": 0
+    }
+  },
+  "cross_language_comparisons_valid": false
+}

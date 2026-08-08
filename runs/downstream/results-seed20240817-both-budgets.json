@@ -1,0 +1,318 @@
+[
+  {
+    "summary": {
+      "tokenizer": "ctl-severing",
+      "budget": "equal_tokens",
+      "n_params": 23013120,
+      "n_vocab": 32000,
+      "bits_per_byte": 2.0614,
+      "ppl_per_token_NOT_COMPARABLE": 1808.59,
+      "tokens_seen": 6144000,
+      "bytes_seen": 21201019,
+      "train_seconds": 658.0,
+      "tokens_per_second": 9337.7
+    },
+    "config": {
+      "tokenizer": "ctl-severing",
+      "budget": "equal_tokens",
+      "n_layer": 6,
+      "n_head": 6,
+      "n_embd": 384,
+      "block_size": 256,
+      "dropout": 0.0,
+      "batch_size": 16,
+      "max_steps": 1500,
+      "lr": 0.0003,
+      "warmup_steps": 100,
+      "grad_clip": 1.0,
+      "seed": 20240817,
+      "train_tokens": 4000000,
+      "train_bytes": 16000000,
+      "eval_bytes": 1000000,
+      "device": "auto"
+    },
+    "history": [
+      {
+        "step": 0,
+        "loss": 256.0727233886719
+      },
+      {
+        "step": 150,
+        "loss": 28.735437393188477
+      },
+      {
+        "step": 300,
+        "loss": 15.771705627441406
+      },
+      {
+        "step": 450,
+        "loss": 11.30376148223877
+      },
+      {
+        "step": 600,
+        "loss": 9.11102294921875
+      },
+      {
+        "step": 750,
+        "loss": 8.06802749633789
+      },
+      {
+        "step": 900,
+        "loss": 8.137614250183105
+      },
+      {
+        "step": 1050,
+        "loss": 7.872828483581543
+      },
+      {
+        "step": 1200,
+        "loss": 7.714839458465576
+      },
+      {
+        "step": 1350,
+        "loss": 7.504611968994141
+      },
+      {
+        "step": 1499,
+        "loss": 7.495030879974365
+      }
+    ]
+  },
+  {
+    "summary": {
+      "tokenizer": "ctl-markaware",
+      "budget": "equal_tokens",
+      "n_params": 23013120,
+      "n_vocab": 32000,
+      "bits_per_byte": 1.947,
+      "ppl_per_token_NOT_COMPARABLE": 17216.2,
+      "tokens_seen": 6144000,
+      "bytes_seen": 30271025,
+      "train_seconds": 845.4,
+      "tokens_per_second": 7268.0
+    },
+    "config": {
+      "tokenizer": "ctl-markaware",
+      "budget": "equal_tokens",
+      "n_layer": 6,
+      "n_head": 6,
+      "n_embd": 384,
+      "block_size": 256,
+      "dropout": 0.0,
+      "batch_size": 16,
+      "max_steps": 1500,
+      "lr": 0.0003,
+      "warmup_steps": 100,
+      "grad_clip": 1.0,
+      "seed": 20240817,
+      "train_tokens": 4000000,
+      "train_bytes": 16000000,
+      "eval_bytes": 1000000,
+      "device": "auto"
+    },
+    "history": [
+      {
+        "step": 0,
+        "loss": 254.06460571289062
+      },
+      {
+        "step": 150,
+        "loss": 31.594961166381836
+      },
+      {
+        "step": 300,
+        "loss": 19.08188247680664
+      },
+      {
+        "step": 450,
+        "loss": 14.057368278503418
+      },
+      {
+        "step": 600,
+        "loss": 11.57638168334961
+      },
+      {
+        "step": 750,
+        "loss": 10.646425247192383
+      },
+      {
+        "step": 900,
+        "loss": 10.364248275756836
+      },
+      {
+        "step": 1050,
+        "loss": 10.049090385437012
+      },
+      {
+        "step": 1200,
+        "loss": 9.532294273376465
+      },
+      {
+        "step": 1350,
+        "loss": 9.705493927001953
+      },
+      {
+        "step": 1499,
+        "loss": 9.583739280700684
+      }
+    ]
+  },
+  {
+    "summary": {
+      "tokenizer": "ctl-severing",
+      "budget": "equal_bytes",
+      "n_params": 23013120,
+      "n_vocab": 32000,
+      "bits_per_byte": 2.0842,
+      "ppl_per_token_NOT_COMPARABLE": 1964.92,
+      "tokens_seen": 6144000,
+      "bytes_seen": 16000299,
+      "train_seconds": 853.0,
+      "tokens_per_second": 7202.5
+    },
+    "config": {
+      "tokenizer": "ctl-severing",
+      "budget": "equal_bytes",
+      "n_layer": 6,
+      "n_head": 6,
+      "n_embd": 384,
+      "block_size": 256,
+      "dropout": 0.0,
+      "batch_size": 16,
+      "max_steps": 1500,
+      "lr": 0.0003,
+      "warmup_steps": 100,
+      "grad_clip": 1.0,
+      "seed": 20240817,
+      "train_tokens": 4000000,
+      "train_bytes": 16000000,
+      "eval_bytes": 1000000,
+      "device": "auto"
+    },
+    "history": [
+      {
+        "step": 0,
+        "loss": 255.3023223876953
+      },
+      {
+        "step": 150,
+        "loss": 30.34464454650879
+      },
+      {
+        "step": 300,
+        "loss": 15.645670890808105
+      },
+      {
+        "step": 450,
+        "loss": 11.52195930480957
+      },
+      {
+        "step": 600,
+        "loss": 8.913311958312988
+      },
+      {
+        "step": 750,
+        "loss": 8.467620849609375
+      },
+      {
+        "step": 900,
+        "loss": 7.650389194488525
+      },
+      {
+        "step": 1050,
+        "loss": 7.263983249664307
+      },
+      {
+        "step": 1200,
+        "loss": 7.2613420486450195
+      },
+      {
+        "step": 1350,
+        "loss": 7.232819557189941
+      },
+      {
+        "step": 1499,
+        "loss": 7.4331183433532715
+      }
+    ]
+  },
+  {
+    "summary": {
+      "tokenizer": "ctl-markaware",
+      "budget": "equal_bytes",
+      "n_params": 23013120,
+      "n_vocab": 32000,
+      "bits_per_byte": 1.9522,
+      "ppl_per_token_NOT_COMPARABLE": 17674.57,
+      "tokens_seen": 6144000,
+      "bytes_seen": 16000299,
+      "train_seconds": 853.4,
+      "tokens_per_second": 7199.7
+    },
+    "config": {
+      "tokenizer": "ctl-markaware",
+      "budget": "equal_bytes",
+      "n_layer": 6,
+      "n_head": 6,
+      "n_embd": 384,
+      "block_size": 256,
+      "dropout": 0.0,
+      "batch_size": 16,
+      "max_steps": 1500,
+      "lr": 0.0003,
+      "warmup_steps": 100,
+      "grad_clip": 1.0,
+      "seed": 20240817,
+      "train_tokens": 4000000,
+      "train_bytes": 16000000,
+      "eval_bytes": 1000000,
+      "device": "auto"
+    },
+    "history": [
+      {
+        "step": 0,
+        "loss": 254.76455688476562
+      },
+      {
+        "step": 150,
+        "loss": 32.052860260009766
+      },
+      {
+        "step": 300,
+        "loss": 18.976716995239258
+      },
+      {
+        "step": 450,
+        "loss": 13.769543647766113
+      },
+      {
+        "step": 600,
+        "loss": 11.388012886047363
+      },
+      {
+        "step": 750,
+        "loss": 10.546586036682129
+      },
+      {
+        "step": 900,
+        "loss": 9.953829765319824
+      },
+      {
+        "step": 1050,
+        "loss": 9.970616340637207
+      },
+      {
+        "step": 1200,
+        "loss": 9.691217422485352
+      },
+      {
+        "step": 1350,
+        "loss": 9.633898735046387
+      },
+      {
+        "step": 1499,
+        "loss": 9.571961402893066
+      }
+    ]
+  }
+]
