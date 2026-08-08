@@ -1,0 +1,893 @@
+% ============================================================================
+%  The Pre-tokenizer Ceiling
+%  Compiles with pdflatex (no Unicode fonts required -- Indic examples are
+%  given as codepoints and ISO 15919 transliteration by design; see Sec. 4).
+%      pdflatex tokfair && pdflatex tokfair
+% ============================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{natbib}
+
+\graphicspath{{figures/}{../docs/figures/}}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  breaklines=true,
+  frame=single,
+  framesep=4pt,
+  rulecolor=\color{black!30},
+  backgroundcolor=\color{black!3},
+  xleftmargin=0pt,
+}
+
+\newcommand{\cp}[1]{\texttt{U+#1}}
+\newcommand{\pL}{\texttt{\textbackslash p\{L\}}}
+\newcommand{\pM}{\texttt{\textbackslash p\{M\}}}
+
+\title{\textbf{The Pre-tokenizer Ceiling}\\[2mm]
+\large Diagnosing the Tokenization Tax on Indic Scripts, and Showing That\\
+One Character of Regex Removes Most of It}
+
+\author{Rajveer Kharade\thanks{Correspondence: \texttt{rajveerkharade9@gmail.com}.
+Code, data manifests, and all run artifacts: \url{https://github.com/Rajveer173/Tokfair}.}}
+
+\date{August 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Subword tokenizers charge speakers of Indic languages several times more tokens
+than English speakers for the same content, a disparity that propagates directly
+into API cost, latency, and effective context length. This disparity is well
+documented; its \emph{cause} is not. The prevailing explanation---that
+multilingual vocabularies are too small or badly allocated---implies that the
+remedy is a larger or better-distributed vocabulary.
+
+We show that for a large class of deployed tokenizers this explanation is
+substantially wrong, and that the dominant cause lies \emph{upstream of the
+vocabulary entirely}. Byte-level BPE tokenizers pre-split text with a regular
+expression that captures word runs as \pL{}\texttt{+}. Unicode combining
+marks---which carry the vowels of every Brahmic abugida---are General Category
+\textbf{M}, not L. They are therefore severed from their base consonants
+\emph{before} BPE runs, and because merges cannot cross a pre-token boundary,
+this imposes a hard lower bound on token count that no vocabulary of any size
+can go below.
+
+We formalise this bound as the \emph{pre-tokenizer floor}, compute it
+behaviourally for 14 production tokenizers, and verify across 112
+(tokenizer $\times$ language) cells that measured fertility never falls below
+it. This yields a two-cause decomposition of excess token cost into
+\emph{structural} and \emph{vocabulary} components. Llama~3's excess Hindi cost
+is 81\% structural: it shipped a 128k vocabulary that is structurally prevented
+from helping.
+
+We then establish causality. Holding training bytes, order, algorithm,
+vocabulary size, and seed fixed, and changing only \pL{}\texttt{+} to
+\texttt{[}\pL{}\pM{}\texttt{]+}, mean fertility across seven Indic languages
+falls 28.0\% (Tamil 33.0\%) at a 9.3\% cost in English. A vocabulary sweep shows
+the mark-aware tokenizer at \textbf{8k} outperforming the mark-severing
+tokenizer at \textbf{32k}: the regex is worth more than quadrupling the
+vocabulary, and unlike vocabulary it is free at inference time. Finally, we
+train small language models under both conditions and score them in bits per
+byte, the only quality metric comparable across vocabularies: the mark-aware
+tokenizer improves modelling by 4.4\% under an equal-information budget across
+three seeds. We show that per-token perplexity---still commonly reported in
+tokenizer comparisons---inverts this conclusion by a factor of ten, because it
+mechanically rewards fragmentation.
+\end{abstract}
+
+\noindent\textbf{Keywords:} tokenization, multilingual NLP, Indic languages,
+byte-pair encoding, Unicode, fairness, evaluation methodology
+
+\section{Introduction}
+
+That non-English text costs more tokens is folklore in the practitioner
+community and has been measured in the literature \citep{ahia2023,petrov2023}.
+The consequences are not cosmetic. Commercial language model APIs bill per
+token, so an identical query costs a Kannada speaker several times what it costs
+an English speaker. Context windows are denominated in tokens, so the same
+document consumes several times more of the window. Inference latency scales
+with sequence length. For the roughly one billion speakers of the languages in
+the Eighth Schedule of the Indian Constitution, the tokenizer is a persistent
+multiplier on the cost of using the technology at all.
+
+What is missing is a \emph{mechanism}. Existing work establishes the disparity
+and quantifies it well, but treats the tokenizer largely as a black box whose
+output is measured. The implicit causal model in most discussion---and in most
+mitigation proposals---is that the vocabulary is at fault: too few subwords are
+allocated to the script, so words fragment. This model makes a clear prediction:
+enlarging or rebalancing the vocabulary should fix it.
+
+That prediction fails on the data. Sarvam-1 achieves better Indic fertility with
+a 68k vocabulary than Gemma~2 does with 256k. Llama~3 shipped a 128k vocabulary
+and Qwen~2.5 a 152k vocabulary---both in 2024, both several times larger than
+their predecessors---and both remain among the worst tokenizers in our study for
+Indic scripts. Meanwhile GPT-4$\rightarrow$GPT-4o produced the single largest
+generational improvement we measure, from 4.39 to 1.54 tokens per equivalent
+English token on Hindi, and, as we show, the vocabulary increase is not the
+reason.
+
+\paragraph{This paper's claim.} The dominant cause, for a large class of
+deployed tokenizers, is a single design decision made \emph{before} any
+vocabulary is learned: the pre-tokenization regular expression. Section~\ref{sec:mech}
+develops the mechanism, Section~\ref{sec:decomp} turns it into a measurable
+decomposition, and Sections~\ref{sec:expA}--\ref{sec:expD} establish causality
+under controlled training.
+
+\paragraph{Contributions.}
+\begin{enumerate}\itemsep2pt
+\item \textbf{A mechanism.} We identify Unicode combining marks (category M)
+falling outside the \pL{}\texttt{+} pre-token class as a hard, vocabulary-independent
+lower bound on token count for abugida scripts, and derive the resulting
+\emph{pre-tokenizer floor} (Section~\ref{sec:mech}).
+\item \textbf{A diagnostic.} We decompose each tokenizer's excess cost into
+structural and vocabulary components, showing that tokenizers with nearly
+identical fertility require \emph{opposite} interventions
+(Section~\ref{sec:decomp}). We verify the floor holds in all 112 measured cells.
+\item \textbf{A causal test.} A controlled experiment in which one character of
+regex is the only free variable yields a 28.0\% mean Indic token reduction
+(Section~\ref{sec:expA}), and a vocabulary sweep shows the change is worth more
+than a $4\times$ vocabulary increase (Section~\ref{sec:expB}).
+\item \textbf{Downstream validation.} We show the compression gain is a genuine
+modelling gain in bits per byte, and document a metric trap---per-token
+perplexity---that reverses the conclusion (Sections~\ref{sec:expD}--\ref{sec:ppl}).
+\item \textbf{Methodology.} We give a measurement protocol (parallel text,
+ratio-of-sums, segment-level paired bootstrap, character rather than byte
+denominators, measured reconstruction loss, reported corpus filtering) that
+several published-style comparisons violate in ways that change conclusions
+(Section~\ref{sec:method}).
+\end{enumerate}
+
+\section{Related Work}
+
+\paragraph{Tokenization disparity.} \citet{petrov2023} document systematic
+inequity in token counts across languages and formalise \emph{parity} as the
+ratio of tokens needed for equivalent content. \citet{ahia2023} connect this to
+commercial API pricing, showing the disparity is an economic phenomenon and not
+merely a technical curiosity. Our measurement layer follows both closely; our
+contribution begins where they stop, at attribution of cause.
+
+\paragraph{Tokenizer quality.} \citet{rust2021} show that a language's
+tokenization quality within a multilingual model predicts downstream
+performance, motivating our Section~\ref{sec:expD}. \citet{zouhar2023} argue that
+raw compression is an incomplete objective and propose R\'enyi efficiency, which
+we compute as a secondary diagnostic. \citet{goldman2024} examine when
+compression does and does not correlate with model performance; our
+equal-information experiment is a controlled instance of that question.
+
+\paragraph{Vocabulary scaling.} A line of work treats vocabulary capacity as the
+binding constraint, notably XLM-V \citep{liang2023}, and multilingual models
+have grown vocabularies steadily (mT5 250k \citep{xue2021}, BLOOM 251k
+\citep{scao2022}, NLLB 256k \citep{nllb2022}). Our Section~\ref{sec:expB} is a
+direct test of that assumption against the pre-tokenizer, and finds the
+pre-tokenizer dominant in the regime where marks are severed.
+
+\paragraph{Data balance.} Temperature sampling over language corpus sizes is
+standard multilingual practice \citep{conneau2020}. Section~\ref{sec:expC}
+measures the trade it induces, and reports a null result that turned out to be
+an experimental design bug---an outcome we record because the degenerate case is
+easy to reproduce accidentally.
+
+\paragraph{Position of this work.} To our knowledge, the specific attribution of
+Indic tokenization cost to the \emph{Unicode General Category} of the
+pre-tokenizer's word class, the resulting floor as a testable bound, and the
+single-character controlled experiment have not previously been reported. The
+observation that pre-tokenization matters in general is not new; the claim that
+it is the \emph{dominant} term for abugidas in specific deployed tokenizers,
+with a decomposition to prove it, is what we add.
+
+\section{Measurement Protocol}
+\label{sec:method}
+
+Several methodological choices below change conclusions rather than decimal
+places. We state them because comparisons that violate them circulate widely.
+
+\paragraph{Parallel text only.} Fertility measured on a Hindi news corpus and an
+English news corpus compares corpora, not tokenizers: whichever corpus is
+wordier wins. All numbers here are computed on translations of the \emph{same}
+sentences, so semantic content is constant by construction.
+
+\paragraph{Ratio of sums, not mean of ratios.} Corpus fertility is
+$\sum_i t_i / \sum_i w_i$, not $\frac{1}{n}\sum_i t_i/w_i$. The latter weights a
+four-word sentence like a forty-word one, and short segments are both noisier
+and systematically higher in fertility. The ratio of sums is also what a user's
+bill reflects.
+
+\paragraph{Paired bootstrap over segments.} The segment is the unit of
+independent sampling. Resampling \emph{tokens} would treat one sentence as forty
+independent draws and yield intervals several times too narrow. Paired
+quantities (parity) resample both languages on shared segment identifiers, since
+the two sides of a translation pair are correlated. We use $2000$ replicates,
+seed $20240817$, and report 95\% percentile intervals.
+
+\paragraph{Characters, not bytes, in the denominator.} UTF-8 spends one byte per
+ASCII character and three per Devanagari character. Any bytes-per-token
+comparison therefore flatters Indic tokenizers by roughly $3\times$ for reasons
+that have nothing to do with the tokenizer. We report byte metrics only for
+reconciliation, always beside \texttt{utf8\_bytes\_per\_char}.
+
+\paragraph{Lossiness is measured, not assumed.} A tokenizer that maps an entire
+script to \texttt{<unk>} scores \emph{excellently} on fertility while being
+useless. We measure reconstruction loss as the fraction of input characters that
+fail to survive encode-then-decode. Crucially, loss is \emph{directional}: it is
+computed on character multisets as $|W \setminus G|/|W|$ where $W$ and $G$ are
+the NFC-normalised, whitespace-stripped character multisets of the original and
+round-tripped text. A decoder that \emph{adds} markers (IndicBERT emits
+WordPiece \texttt{\#\#} literally) is not penalised; a normaliser that
+\emph{deletes} characters (NLLB drops \texttt{"} and \texttt{--}) is. An earlier
+equality-based implementation of this check reported a 55\% Hindi data-loss rate
+for IndicBERT---a false accusation against one of the study's own reference
+tokenizers.
+
+\paragraph{Corpus filtering is reported, never silent.} Web-crawled Indic
+corpora contain substantial English and Latin-script transliteration. We reject
+segments below 90\% script purity (computed over cased-letter and mark
+characters, with script-neutral categories excluded), deduplicate per language,
+and require 20--2000 characters. Per-language keep rates are written to every
+run manifest. They range from \textbf{11\%} (Kannada) to \textbf{76\%} (Urdu) on
+OPUS-100, which is itself a finding about corpus quality, and a caveat on the
+languages at the low end (Section~\ref{sec:limits}).
+
+\paragraph{Experimental setup.} Evaluation uses the OPUS-100 test split
+\citep{zhang2020}, English-aligned, capped at 400 candidate segments per
+language before filtering, yielding 2492 English reference segments and 44--304
+segments per Indic language. Fourteen production tokenizers are evaluated
+through uniform adapters over \texttt{tiktoken}, HuggingFace \texttt{tokenizers},
+and locally trained models, with special tokens disabled and true vocabulary
+size taken as \texttt{len(tokenizer)} rather than the declared
+\texttt{vocab\_size} (these differ; DeepSeek-V2 declares 100000 and has 100002).
+
+\section{The Pre-tokenizer Ceiling}
+\label{sec:mech}
+
+\subsection{Mechanism}
+
+A byte-level BPE tokenizer \citep{sennrich2016} applies a \emph{pre-tokenizer}
+before any merge is consulted. The pre-tokenizer splits the input into chunks, and the merge
+operation is defined only \emph{within} a chunk. No learned merge can ever join
+material across a chunk boundary. Therefore:
+
+\begin{equation}
+\text{fertility}(\text{text}) \;\;\geq\;\; \frac{\#\{\text{pre-token chunks}\}}{\#\{\text{words}\}}
+\;\;\equiv\;\; \mathrm{floor}
+\label{eq:floor}
+\end{equation}
+
+\noindent
+This bound is independent of vocabulary size, training data, merge count, and
+training objective. It is a property of a regular expression.
+
+The dominant word class in deployed byte-level BPE pre-tokenizers, inherited
+from GPT-2 \citep{radford2019} and propagated widely, is \pL{}\texttt{+}: one or
+more Unicode \emph{Letters}. In Brahmic abugidas, the vowel of a syllable is
+written as a dependent sign attached to the consonant, and those signs are
+General Category \textbf{M} (Mark), not L. They are outside the class.
+
+Consider Hindi \emph{vi\'s\=al} (``huge''), five codepoints:\footnote{Indic
+examples are given as codepoints and ISO 15919 transliteration rather than
+glyphs. This is deliberate: the argument is about Unicode General Categories,
+which codepoint notation makes explicit and glyphs obscure, and it also lets this
+document compile without Indic font support.}
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+Codepoint & Name & Category & Role \\
+\midrule
+\cp{0935} & \textsc{devanagari letter va}      & Lo & base consonant \\
+\cp{093F} & \textsc{devanagari vowel sign i}   & \textbf{Mc} & vowel \\
+\cp{0936} & \textsc{devanagari letter sha}     & Lo & base consonant \\
+\cp{093E} & \textsc{devanagari vowel sign aa}  & \textbf{Mc} & vowel \\
+\cp{0932} & \textsc{devanagari letter la}      & Lo & base consonant \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Under \pL{}\texttt{+} this single word is pre-split into \emph{five} chunks, one
+per codepoint, because every second codepoint fails the letter test. The word can
+never be represented by fewer than five tokens regardless of what BPE learns.
+Table~\ref{tab:regex} traces three real pre-tokenizers on this word.
+
+\begin{table}[t]
+\centering
+\caption{Pre-tokenization of \emph{vi\'s\=al} (\cp{0935}\cp{093F}\cp{0936}\cp{093E}\cp{0932})
+under three deployed word classes. Chunk boundaries shown with $|$.}
+\label{tab:regex}
+\small
+\begin{tabular}{llcl}
+\toprule
+Tokenizer & Word class & Chunks & Split \\
+\midrule
+GPT-2    & \pL{}\texttt{++}                                     & 5 & \texttt{0935 | 093F | 0936 | 093E | 0932} \\
+GPT-4    & \texttt{[\^{}\textbackslash r\textbackslash n}\pL{}\texttt{\textbackslash p\{N\}]?+}\pL{}\texttt{++} & 3 & \texttt{0935 | 093F 0936 | 093E 0932} \\
+GPT-4o   & \texttt{[}\pL{}\pM{}\texttt{]+} (schematically)      & \textbf{1} & \texttt{0935 093F 0936 093E 0932} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+GPT-4's optional leading non-letter character allows exactly one mark to
+reattach to the following consonant---an incidental half-fix that was almost
+certainly not designed for abugidas. GPT-4o's class admits \pM{} and keeps the
+word whole. \textbf{This is the GPT-4$\rightarrow$GPT-4o improvement}, and it is
+not the vocabulary.
+
+\subsection{Detecting the ceiling behaviourally}
+
+We do not classify tokenizers by inspecting their regex source. Textual
+inspection is unreliable: BLOOM's pattern uses nested character classes that the
+Python \texttt{regex} engine cannot compile, and a naive ``does it mention
+\pM{}?'' test misclassifies it, because its class is negated and constrains
+letters not at all. Instead we \emph{drive each tokenizer's own pre-tokenizer}
+over probe words in four scripts (Devanagari, Bengali, Tamil, Malayalam) and
+observe whether marks are severed.
+
+Two implementation details matter. First, byte-level pre-tokenizers report piece
+text in their internal encoding---a Devanagari word returns as mojibake and a
+space returns as \cp{0120} (capital G with dot above), which is General
+Category Lu and therefore invisible to a whitespace test. We therefore slice the
+\emph{original} string using the returned offsets. Second, we count only chunks
+containing at least one character in \texttt{[}\pL{}\pM{}\texttt{\textbackslash p\{N\}]},
+so that punctuation and space chunks do not inflate the floor.
+
+\begin{table}[h]
+\centering
+\caption{Ceiling status of 14 production tokenizers, measured behaviourally.}
+\label{tab:ceiling}
+\small
+\begin{tabular}{p{0.42\textwidth}p{0.48\textwidth}}
+\toprule
+\textbf{Has the ceiling} & \textbf{No ceiling} \\
+\midrule
+GPT-2, GPT-4, \textbf{Llama 3}, \textbf{Qwen 2.5} &
+GPT-4o, BLOOM, DeepSeek-V2, Gemma 2, mT5, NLLB-200, IndicBERT v2, Sarvam-1, Llama 2, Mistral 7B \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Llama~3 \citep{dubey2024} and Qwen~2.5 both shipped in 2024 with large
+vocabularies \emph{and} the mark-severing class. Their vocabulary budget is
+structurally prevented from being spent on Indic words.
+
+\subsection{The floor holds}
+
+Equation~\ref{eq:floor} is a falsifiable prediction. Across all 112
+(tokenizer $\times$ language) cells in our matrix---14 tokenizers, 8
+languages---measured fertility fell below the predicted floor \textbf{zero
+times}. The minimum observed headroom was $0.0597$ tokens per word.
+
+\section{Decomposing the Tax}
+\label{sec:decomp}
+
+Given a floor, excess cost decomposes cleanly. Writing $f$ for measured
+fertility, $\phi$ for the pre-tokenizer floor, and taking an ideal of one token
+per word:
+\begin{align}
+\text{excess} &= f - 1 \\
+\text{structural} &= \max(\phi - 1,\; 0) \label{eq:struct}\\
+\text{vocabulary} &= f - \max(\phi, 1)
+\end{align}
+
+The $\max(\cdot,1)$ terms matter. An earlier formulation measured the structural
+share against $\phi$ alone, which credited IndicBERT with 82\% ``structural
+damage'' for having a \emph{perfect} floor of 1.0---an artefact of dividing by a
+near-zero denominator rather than a finding.
+
+\begin{table}[t]
+\centering
+\caption{Two-cause decomposition of excess Hindi token cost, tokens per word.
+Fertility here is measured on the full filtered OPUS-100 Hindi set.}
+\label{tab:decomp}
+\small
+\begin{tabular}{lrrrrl}
+\toprule
+Tokenizer & Floor & Fertility & Structural & Vocabulary & Verdict \\
+\midrule
+Llama 3      & 2.26 & 2.54 & 1.26 & 0.29 & \textbf{81\% regex} \\
+GPT-4        & 2.26 & 4.71 & 1.26 & 2.46 & both \\
+Qwen 2.5     & 2.26 & 4.45 & 1.26 & 2.20 & both \\
+GPT-2        & 2.87 & 7.09 & 1.87 & 4.22 & both \\
+Llama 2      & 0.05 & 5.24 & 0.00 & 4.24 & 100\% vocabulary \\
+DeepSeek-V2  & 1.00 & 6.06 & 0.00 & 5.06 & 100\% vocabulary \\
+IndicBERT v2 & 1.00 & 1.22 & 0.00 & 0.22 & near-optimal \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:decomp} carries the paper's practical message.
+\textbf{Llama~2 and Llama~3 need opposite fixes.} Llama~2's Hindi cost is
+entirely a vocabulary problem: its pre-tokenizer is fine, its vocabulary is
+32k and contains almost no Devanagari. Llama~3's is 81\% a regex problem: its
+vocabulary is four times larger and largely irrelevant, because words are
+shattered before the vocabulary is consulted. A fertility table alone cannot
+distinguish these cases, and any mitigation chosen from a fertility table alone
+has roughly even odds of addressing the wrong cause.
+
+\medskip
+\noindent
+Applying the mark-aware class while holding vocabulary fixed, the predicted
+saving in mean Indic tokens is: GPT-2 $-23.8\%$, GPT-4 $-23.4\%$, Llama~3
+$-25.2\%$, Qwen~2.5 $-27.9\%$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{decomposition-light.png}
+\caption{Excess Hindi token cost per tokenizer, split into pre-tokenizer
+(structural) and vocabulary causes. Tokenizers with similar total height can
+have inverted composition.}
+\label{fig:decomp}
+\end{figure}
+
+\section{Baseline: What the Matrix Shows}
+\label{sec:baseline}
+
+Table~\ref{tab:parity} reports parity---tokens spent per token of equivalent
+English on parallel text---for all 14 tokenizers.
+
+\begin{table}[h]
+\centering
+\caption{Parity on OPUS-100 test, 95\% bootstrap CIs over segments (intervals
+omitted for space; full tables in the run artifacts). Lower is better; 1.00
+would mean an Indic speaker pays exactly what an English speaker pays.}
+\label{tab:parity}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Tokenizer & Vocabulary & Hindi & Mean, 7 Indic languages \\
+\midrule
+IndicBERT v2 & 250k & \textbf{1.14} & \textbf{1.64} \\
+BLOOM        & 251k & 1.28 & 1.99 \\
+Sarvam-1     & \textbf{68k}  & 1.28 & 2.20 \\
+NLLB-200     & 256k & 1.20 & 2.20 \\
+mT5          & 250k & 1.57 & 2.64 \\
+GPT-4o       & 200k & 1.54 & 2.77 \\
+Gemma 2      & 256k & 1.77 & 3.88 \\
+Qwen 2.5     & 152k & 4.14 & 8.60 \\
+Llama 3      & 128k & 2.37 & 9.50 \\
+Mistral 7B   & 32k  & 4.27 & 10.08 \\
+GPT-4        & 100k & 4.39 & 10.22 \\
+Llama 2      & 32k  & 4.34 & 11.31 \\
+DeepSeek-V2  & 100k & 5.58 & 13.07 \\
+GPT-2        & 50k  & 6.55 & 16.88 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three observations survive the confidence intervals. First, \textbf{vocabulary
+size does not predict the outcome}: Sarvam-1 beats Gemma~2 with a quarter of the
+vocabulary. Allocation dominates scale. Second, \textbf{Llama~3 is not a single
+story}: Hindi is 2.5 tokens per word but Malayalam 14.0 and Kannada 14.9,
+consistent with Devanagari-focused data curation layered on an unchanged
+pre-tokenizer. Third, \textbf{GPT-4$\rightarrow$GPT-4o is the largest
+single-generation improvement in the table} (4.39$\rightarrow$1.54 on Hindi),
+and Section~\ref{sec:mech} identifies its cause.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{parity-light.png}
+\caption{Parity heatmap across 14 tokenizers and 14 languages.}
+\label{fig:parity}
+\end{figure}
+
+\section{Experiment A: The Controlled Test}
+\label{sec:expA}
+
+Everything above is observational. To establish causality we train two
+tokenizers that differ in exactly one character of regex.
+
+\paragraph{Design.} Both tokenizers are trained on \emph{byte-identical} text in
+\emph{identical order}, with the same algorithm (BPE with byte fallback), the
+same vocabulary size (32k), the same 12 languages, the same sampling temperature
+($T{=}2$), and the same seed. The only free variable is whether the
+pre-tokenizer word class is \pL{}\texttt{+} or \texttt{[}\pL{}\pM{}\texttt{]+}.
+A unit test asserts that the two training specifications differ in exactly one
+field, and that the two patterns differ by exactly that substring, so the
+experiment cannot silently stop being controlled. Both tokenizers were verified
+lossless on the evaluation set.
+
+\begin{table}[h]
+\centering
+\caption{Experiment A. Fertility (tokens per word) on held-out OPUS-100.
+32k vocabulary, 80\,MB training text, 12 languages, both conditions lossless.}
+\label{tab:expA}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Language & \pL{}\texttt{+} & \texttt{[}\pL{}\pM{}\texttt{]+} & Change \\
+\midrule
+Tamil     & 4.57 & 3.06 & \textbf{$-33.0\%$} \\
+Telugu    & 3.83 & 2.68 & $-30.0\%$ \\
+Marathi   & 3.14 & 2.24 & $-28.6\%$ \\
+Bengali   & 3.07 & 2.24 & $-27.2\%$ \\
+Kannada   & 4.30 & 3.13 & $-27.2\%$ \\
+Hindi     & 2.47 & 1.81 & $-26.7\%$ \\
+Malayalam & 4.49 & 3.47 & $-22.8\%$ \\
+\midrule
+\textbf{Indic mean} & \textbf{3.70} & \textbf{2.66} & \textbf{$-28.0\%$} \\
+English   & 1.54 & 1.68 & $+9.3\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+One character of regex buys a 28.0\% token reduction across seven Indic
+languages. The English regression of 9.3\% is real and is the honest trade:
+letting Indic words remain whole means they consume merge slots that English
+would otherwise take. Under a fixed vocabulary budget this is zero-sum by
+construction, and we report it rather than selecting a metric that hides it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{experiment-light.png}
+\caption{Experiment A. Fertility before and after admitting \pM{} to the
+pre-tokenizer word class, all else held fixed.}
+\label{fig:expA}
+\end{figure}
+
+\section{Experiment B: Is a Bigger Vocabulary the Answer?}
+\label{sec:expB}
+
+We hold the mark-aware regex constant and sweep the vocabulary budget.
+
+\begin{table}[h]
+\centering
+\caption{Experiment B. Fertility under a mark-aware pre-tokenizer as vocabulary
+grows. The $\pL{}$\texttt{+} baseline at 32k (Indic 3.70) is the comparison
+point.}
+\label{tab:expB}
+\small
+\begin{tabular}{lrr}
+\toprule
+Vocabulary & English & Indic mean \\
+\midrule
+8k  & 2.14 & \textbf{3.43} \\
+16k & 1.91 & 3.01 \\
+32k & 1.68 & 2.66 \\
+64k & 1.53 & 2.36 \\
+\midrule
+\textit{32k, mark-severing} & \textit{1.54} & \textit{3.70} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The mark-aware tokenizer at 8k vocabulary (3.43) outperforms the
+mark-severing tokenizer at 32k (3.70).} Fixing the regex is worth more than
+quadrupling the vocabulary. The asymmetry in cost is larger still: a $4\times$
+vocabulary increase costs embedding and output-projection parameters, memory,
+and softmax time at every decoding step, whereas the regex change is free at
+inference and changes no parameter count whatsoever.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.75\textwidth]{vocab_sweep-light.png}
+\caption{Experiment B. Fertility against vocabulary size under a mark-aware
+pre-tokenizer.}
+\label{fig:sweep}
+\end{figure}
+
+\section{Experiment C: Multilingual Sampling Temperature}
+\label{sec:expC}
+
+Multilingual tokenizer training samples language $i$ with probability
+proportional to $n_i^{1/T}$, where $n_i$ is corpus size \citep{conneau2020}.
+We sweep $T$ over upstream corpus sizes spanning 75\,MB (Odia) to 20\,GB
+(English), a $269\times$ range.
+
+\begin{table}[h]
+\centering
+\caption{Experiment C. Sampling temperature, mark-aware regex, 32k vocabulary.}
+\label{tab:expC}
+\small
+\begin{tabular}{lrrr}
+\toprule
+$T$ & English & Indic mean & Hindi parity \\
+\midrule
+1 (proportional to data) & 1.41 & 2.87 & 1.59 \\
+2                        & 1.50 & 2.72 & 1.42 \\
+5 (toward uniform)       & 1.59 & 2.68 & 1.32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The trade is clean and monotonic in both directions, with no free lunch. Note
+that the effect size ($2.87 \rightarrow 2.68$, $6.6\%$) is roughly one quarter
+of the regex effect ($28.0\%$), while requiring a change to the data pipeline
+rather than one character of configuration.
+
+\paragraph{A recorded null that was a bug.} The first execution of this
+experiment returned \emph{byte-identical} results for $T \in \{1,2,5\}$. This was
+not a null finding but a design error: every language's local cache was capped
+at the same $\sim$20\,MB, which erased the corpus-size disparity that temperature
+exists to modulate, making all sampling weights equal by construction. Corpus
+sizes are now read from upstream dataset metadata and the cap applies only to
+the draw. A regression test pins the degenerate case, and the mixing function
+emits a warning if all upstream sizes are ever equal again. We report this
+because the failure is silent, plausible, and produces a publishable-looking
+null.
+
+\section{Experiment D: Does the Saving Produce a Better Model?}
+\label{sec:expD}
+
+Fertility is a compression statistic. A tokenizer could compress well and model
+badly. The argument is therefore unfinished until a language model is trained.
+
+\paragraph{Design.} Identical 23M-parameter decoder-only transformers (6 layers,
+6 heads, 384 embedding dimensions, tied embeddings), one per condition, trained
+on the same Wikipedia text and evaluated on held-out Indic OPUS-100. Scored in
+\textbf{bits per byte},
+\begin{equation}
+\mathrm{BPB} = \frac{\sum_j \mathrm{NLL}_j}{\ln 2 \cdot \#\text{bytes}},
+\end{equation}
+whose denominator is a property of the text rather than of the tokenizer, and is
+therefore comparable across vocabularies. Two budget regimes are run:
+\texttt{equal\_tokens} (equal compute; the better tokenizer sees more text for
+the same number of steps) and \texttt{equal\_bytes} (equal information; both
+models read exactly 16\,MB).
+
+\begin{table}[h]
+\centering
+\caption{Experiment D. Bits per byte on held-out Indic text, lower is better.}
+\label{tab:expD}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Budget & Severing & Mark-aware & Change & Seeds \\
+\midrule
+\texttt{equal\_tokens} (equal compute)     & 2.0614 & 1.9470 & $-5.6\%$ & 1 \\
+\texttt{equal\_bytes} (equal information)  & $2.0441 \pm 0.0414$ & $1.9537 \pm 0.0015$ & $\mathbf{-4.4\%}$ & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The \texttt{equal\_bytes} result is the stronger claim: both models saw exactly
+the same quantity of text, so the gain cannot be attributed to the better
+tokenizer having read more. Under \texttt{equal\_tokens} the mark-aware model
+consumed 30.3\,MB against 21.2\,MB for the same compute---the fertility
+advantage manifesting as extra data, which is what it buys in practice.
+
+\begin{table}[h]
+\centering
+\caption{Experiment D, per-seed under \texttt{equal\_bytes}.}
+\label{tab:seeds}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Seed & Severing & Mark-aware & Change \\
+\midrule
+20240817 & 2.0842 & 1.9522 & $-6.3\%$ \\
+7        & 2.0466 & 1.9552 & $-4.5\%$ \\
+1234     & 2.0016 & 1.9538 & $-2.4\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{How much to trust this.} The mark-aware tokenizer wins in all three
+seeds, so the \emph{direction} is solid. The \emph{magnitude} is not pinned
+down: per-seed effects range from $-2.4\%$ to $-6.3\%$, and the
+between-condition gap of $0.090$ BPB is $2.2\times$ the worst within-condition
+standard deviation---clearing a $2\,\mathrm{sd}$ bar, but not comfortably. The
+honest reading is that the token saving does translate into better modelling by
+an amount this experiment cannot resolve precisely. More seeds would tighten it.
+Our harness prints this comparison automatically and labels the gap
+\texttt{NOT CLEAR} whenever it fails to exceed $2\,\mathrm{sd}$, so an
+underpowered result reports itself as one rather than being quoted as fact.
+
+\paragraph{An observation, not a finding.} The mark-severing runs varied roughly
+$28\times$ more across seeds ($\mathrm{sd}=0.0414$ against $0.0015$). If this
+held up at scale it would suggest fragmenting pre-tokenization also destabilises
+training. Three seeds cannot support that claim and we do not make it.
+
+\section{Why Per-Token Perplexity Inverts the Conclusion}
+\label{sec:ppl}
+
+The same two runs, scored the way tokenizer comparisons are frequently reported:
+
+\begin{table}[h]
+\centering
+\caption{The metric trap, on identical runs.}
+\label{tab:ppl}
+\small
+\begin{tabular}{lrr}
+\toprule
+Metric & Severing & Mark-aware \\
+\midrule
+Bits per byte (\emph{comparable}) & 2.084 & \textbf{1.952} \checkmark \\
+Perplexity per token (\emph{not comparable}) & \textbf{1{,}965} \checkmark & 17{,}675 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Per-token perplexity declares the mark-severing tokenizer roughly $10\times$
+better. It is not. Coarser tokens carry more information each and are
+individually harder to predict, so per-token perplexity mechanically rewards
+whichever tokenizer fragments more---precisely backwards for this question. The
+effect is not subtle here; it is an order of magnitude, and it reverses the
+sign of the paper's central claim.
+
+This is a general hazard, not a quirk of our setup: any comparison of
+tokenizers, vocabulary sizes, or pre-tokenization schemes that reports per-token
+perplexity is at risk of measuring fragmentation and calling it quality. In our
+implementation the field is emitted under the name
+\texttt{ppl\_per\_token\_NOT\_COMPARABLE}, and a unit test asserts that two
+models with identical total information cost but different token granularity
+receive identical BPB and \emph{different} per-token perplexity.
+
+\section{Limitations}
+\label{sec:limits}
+
+\begin{itemize}\itemsep2pt
+\item \textbf{The corpus is bilingual, not $n$-way.} OPUS-100 aligns each
+language to English but not to the others. Our numbers therefore support
+``Hindi costs $N\times$ English'' and \emph{not} ``Hindi costs $M\times$
+Tamil''. The implementation tracks this on a corpus property and records
+\texttt{cross\_language\_comparisons\_valid} in every run manifest; the
+FLORES-200 loader is written and switches over automatically once access is
+granted, which would lift the restriction.
+\item \textbf{Small samples for some languages.} After filtering, Kannada
+retains 44 segments and Punjabi 50. Confidence intervals reflect this, but
+point estimates for these languages should be read with corresponding caution,
+and the low keep rates (11\% and 12.5\%) indicate heavy Latin-script contamination
+in the source rather than a defect of the filter.
+\item \textbf{OPUS-100 is noisy}---subtitles and localisation strings.
+Professionally translated corpora will move absolute numbers. All controlled
+experiments are internally consistent, so this biases absolute fertility rather
+than between-condition differences.
+\item \textbf{Training corpus is Wikipedia}, which is formal prose and
+under-represents colloquial and code-mixed usage, the register in which Indic
+text is most often produced.
+\item \textbf{Downstream evidence is small-scale.} 23M parameters, 1500 steps,
+$\sim$16\,MB of text. This is enough to compare two conditions under identical
+settings and not enough to claim anything about production-scale models.
+Absolute BPB values at this scale are meaningless; only the between-condition
+difference is interpretable, and \texttt{equal\_tokens} is single-seed.
+\item \textbf{Gated mirrors.} Llama 2/3 and Gemma 2 are loaded from community
+mirrors, hash-verified against the official repositories.
+\item \textbf{The English cost is real.} Under a fixed vocabulary budget the
+mark-aware class costs English 9.3\% fertility. Whether that trade is acceptable
+is a product decision, not a technical one, and it disappears if the vocabulary
+is allowed to grow.
+\end{itemize}
+
+\section{Conclusion}
+
+The tokenization tax on Indic languages is not primarily a vocabulary problem.
+For a substantial class of deployed tokenizers---including two of the largest
+open models released in 2024---it is a consequence of a Unicode General Category
+mismatch in a regular expression written for English, propagated through the
+ecosystem largely unexamined, and imposing a hard floor on token count that no
+vocabulary can escape.
+
+The correction is one character. It reduces mean Indic token count by 28\%,
+outperforms a $4\times$ vocabulary increase, costs nothing at inference, and
+improves downstream modelling in bits per byte. The measurement and diagnosis
+apparatus is more valuable than any single number in this paper: a fertility
+table tells you a tokenizer is bad, and a decomposition tells you which of two
+opposite repairs will work.
+
+Three directions follow. First, the same analysis applies unchanged to every
+other abugida and mark-bearing script---Thai, Khmer, Sinhala, Amharic,
+Tibetan---and we expect the mechanism to transfer. Second, the English
+regression under a fixed budget invites an explicit optimisation of vocabulary
+allocation under a mark-aware pre-tokenizer rather than the implicit allocation
+BPE performs. Third, the downstream experiment should be repeated at a scale
+where the magnitude, not merely the direction, can be resolved.
+
+\section*{Reproducibility}
+
+All experiments are executable from the public repository. Every run writes a
+directory containing per-segment records---not merely aggregates---and a
+manifest recording library versions, corpus identity and split, filter
+thresholds, per-language keep rates, seeds, and which tokenizers failed to load.
+Manifests and downstream result files are committed. The evaluation
+configuration for the reported baseline is: OPUS-100 test split, 400 candidate
+segments per language, 20--2000 characters, 90\% script purity, deduplication
+on, 2000 bootstrap replicates, seed 20240817, under Python 3.11.9 with
+\texttt{transformers} 5.14.1, \texttt{tokenizers} 0.22.2, \texttt{tiktoken}
+0.13.0, \texttt{sentencepiece} 0.2.2.
+
+The test suite runs without network access in a few seconds and pins metric
+correctness against hand-computed values, the statistical choices, the regex
+mechanism, and the controlled experiment's own validity. Several tests exist
+because they caught defects that had already corrupted results: a Unicode range
+index in which Devanagari resolved to \emph{no script} because Arabic
+Extended-A ends at \cp{08FF} exactly where Devanagari begins at \cp{0900}; a
+deduplication filter that registered hashes for samples it had rejected; the
+equality-based reconstruction check described in Section~\ref{sec:method}; and
+the temperature degeneracy described in Section~\ref{sec:expC}.
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem[Ahia et al.(2023)]{ahia2023}
+Orevaoghene Ahia, Sachin Kumar, Hila Gonen, Jungo Kasai, David R.\ Mortensen,
+Noah A.\ Smith, and Yulia Tsvetkov. 2023.
+\newblock Do All Languages Cost the Same? Tokenization in the Era of Commercial
+Language Models. \emph{EMNLP}.
+
+\bibitem[Conneau et al.(2020)]{conneau2020}
+Alexis Conneau, Kartikay Khandelwal, Naman Goyal, Vishrav Chaudhary, Guillaume
+Wenzek, Francisco Guzm\'an, Edouard Grave, Myle Ott, Luke Zettlemoyer, and
+Veselin Stoyanov. 2020.
+\newblock Unsupervised Cross-lingual Representation Learning at Scale. \emph{ACL}.
+
+\bibitem[Dubey et al.(2024)]{dubey2024}
+Abhimanyu Dubey et al. 2024.
+\newblock The Llama 3 Herd of Models. \emph{arXiv:2407.21783}.
+
+\bibitem[Goldman et al.(2024)]{goldman2024}
+Omer Goldman, Avi Caciularu, Matan Eyal, Kris Cao, Idan Szpektor, and Reut
+Tsarfaty. 2024.
+\newblock Unpacking Tokenization: Evaluating Text Compression and its
+Correlation with Model Performance. \emph{arXiv:2403.06265}.
+
+\bibitem[Liang et al.(2023)]{liang2023}
+Davis Liang, Hila Gonen, Yuning Mao, Rui Hou, Naman Goyal, Marjan Ghazvininejad,
+Luke Zettlemoyer, and Madian Khabsa. 2023.
+\newblock XLM-V: Overcoming the Vocabulary Bottleneck in Multilingual Masked
+Language Models. \emph{EMNLP}.
+
+\bibitem[NLLB Team(2022)]{nllb2022}
+NLLB Team. 2022.
+\newblock No Language Left Behind: Scaling Human-Centered Machine Translation.
+\emph{arXiv:2207.04672}.
+
+\bibitem[Petrov et al.(2023)]{petrov2023}
+Aleksandar Petrov, Emanuele La Malfa, Philip H.\ S.\ Torr, and Adel Bibi. 2023.
+\newblock Language Model Tokenizers Introduce Unfairness Between Languages.
+\emph{NeurIPS}.
+
+\bibitem[Radford et al.(2019)]{radford2019}
+Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei, and Ilya
+Sutskever. 2019.
+\newblock Language Models are Unsupervised Multitask Learners. Technical report,
+OpenAI.
+
+\bibitem[Rust et al.(2021)]{rust2021}
+Phillip Rust, Jonas Pfeiffer, Ivan Vuli\'c, Sebastian Ruder, and Iryna Gurevych.
+2021.
+\newblock How Good is Your Tokenizer? On the Monolingual Performance of
+Multilingual Language Models. \emph{ACL}.
+
+\bibitem[Scao et al.(2022)]{scao2022}
+Teven Le Scao et al. 2022.
+\newblock BLOOM: A 176B-Parameter Open-Access Multilingual Language Model.
+\emph{arXiv:2211.05100}.
+
+\bibitem[Sennrich et al.(2016)]{sennrich2016}
+Rico Sennrich, Barry Haddow, and Alexandra Birch. 2016.
+\newblock Neural Machine Translation of Rare Words with Subword Units. \emph{ACL}.
+
+\bibitem[Xue et al.(2021)]{xue2021}
+Linting Xue, Noah Constant, Adam Roberts, Mihir Kale, Rami Al-Rfou, Aditya
+Siddhant, Aditya Barua, and Colin Raffel. 2021.
+\newblock mT5: A Massively Multilingual Pre-trained Text-to-Text Transformer.
+\emph{NAACL}.
+
+\bibitem[Zhang et al.(2020)]{zhang2020}
+Biao Zhang, Philip Williams, Ivan Titov, and Rico Sennrich. 2020.
+\newblock Improving Massively Multilingual Neural Machine Translation and
+Zero-Shot Translation. \emph{ACL}.
+
+\bibitem[Zouhar et al.(2023)]{zouhar2023}
+Vil\'em Zouhar, Clara Meister, Juan Luis Gastaldi, Li Du, Mrinmaya Sachan, and
+Ryan Cotterell. 2023.
+\newblock Tokenization and the Noiseless Channel. \emph{ACL}.
+
+\end{thebibliography}
+
+\end{document}

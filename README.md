@@ -368,8 +368,10 @@ filters, seeds, per-language keep rates, and which tokenizers failed to load.
   `ParallelCorpus.is_n_way` and the run manifest records
   `cross_language_comparisons_valid`. FLORES-200 removes the restriction once
   ungated.
-- **OPUS-100 is noisy** (subtitles, localisation strings). Keep rates run 31–76%
-  by language. FLORES is professionally translated and will move absolute numbers.
+- **OPUS-100 is noisy** (subtitles, localisation strings). Keep rates run 11–76%
+  by language, and the low end is thin: Kannada retains 44 segments and Punjabi
+  50, so their point estimates deserve more caution than the CIs alone suggest.
+  FLORES is professionally translated and will move absolute numbers.
 - **Training corpus is Wikipedia** — formal prose, under-representing colloquial
   and code-mixed usage. Ablations are internally controlled, so this biases
   absolute fertility but not the differences between conditions.
