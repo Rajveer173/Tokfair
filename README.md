@@ -51,6 +51,7 @@ Tokens spent per token of equivalent English, on parallel text (OPUS-100 test,
   <img alt="Parity heatmap: tokens spent per token of equivalent English, 14 tokenizers x 14 languages" src="docs/figures/parity-light.png">
 </picture>
 
+
 Three things fall out immediately:
 
 - **Vocabulary size does not predict the outcome.** Sarvam-1 beats Gemma 2 on
