@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tokfair"
+version = "0.1.0"
+description = "Measuring and reducing the tokenization tax on Indian languages"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "pyarrow>=14",
+    "regex>=2023.0",
+    "tokenizers>=0.15",
+    "transformers>=4.40",
+    "sentencepiece>=0.2",
+    "tiktoken>=0.6",
+    "protobuf>=4",
+    "datasets>=2.18",
+    "huggingface_hub>=0.23",
+    "matplotlib>=3.8",
+    "rich>=13",
+    "typer>=0.12",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+train = ["torch>=2.2"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+tokfair = "tokfair.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::UserWarning"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# B008 forbids function calls in argument defaults. `typer.Option(...)` in a
+# default IS Typer's documented API for declaring CLI options — the rule is
+# aimed at mutable defaults, which these are not.
+"src/tokfair/cli.py" = ["B008"]

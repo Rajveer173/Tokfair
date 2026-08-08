@@ -1,0 +1,67 @@
+# API prices in USD per 1,000,000 tokens.
+#
+# ---------------------------------------------------------------------------
+# THESE NUMBERS GO STALE. Verify against vendor pricing pages before citing any
+# cost figure in a paper, blog post or README. tokfair.metrics.cost emits a
+# warning when `as_of` is more than 180 days old, and every generated report
+# stamps this date next to every currency figure, so a stale table is visibly
+# stale rather than quietly wrong.
+#
+# The cost analysis is deliberately robust to this: the *ratio* between
+# languages is a property of the tokenizer and does not move when prices do.
+# Only the absolute dollar figures depend on this file.
+# ---------------------------------------------------------------------------
+
+as_of: "2025-06-01"
+currency: USD
+unit: per_1m_tokens
+
+models:
+  gpt4o:
+    display: GPT-4o
+    tokenizer: gpt4o
+    input: 2.50
+    output: 10.00
+  gpt4:
+    display: GPT-4 Turbo
+    tokenizer: gpt4
+    input: 10.00
+    output: 30.00
+  llama3_hosted:
+    display: Llama 3 70B (typical hosted price)
+    tokenizer: llama3
+    input: 0.60
+    output: 0.60
+    note: >-
+      Open-weight models have no single price; this is a representative
+      third-party inference price and is illustrative only.
+  gemma2_hosted:
+    display: Gemma 2 9B (typical hosted price)
+    tokenizer: gemma2
+    input: 0.20
+    output: 0.20
+    note: Representative third-party inference price; illustrative only.
+  mistral_hosted:
+    display: Mistral 7B (typical hosted price)
+    tokenizer: mistral
+    input: 0.20
+    output: 0.20
+    note: Representative third-party inference price; illustrative only.
+
+# Context windows in tokens, used for the "usable context" analysis.
+# Sourced from vendor model cards.
+context_windows:
+  gpt4o: 128000
+  gpt4: 128000
+  llama3: 8192
+  llama2: 4096
+  gemma2: 8192
+  mistral: 32768
+  qwen25: 32768
+  deepseek: 32768
+  bloom: 2048
+  mt5: 1024
+  nllb: 1024
+  indicbert: 512
+  sarvam1: 8192
+  gpt2: 1024
